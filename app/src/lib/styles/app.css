@@ -8,7 +8,7 @@
 
   /* Surfaces */
   --ls-bg: #f6f5fa;
-  --ls-bg-accent: radial-gradient(ellipse 90% 60% at 50% -10%, #e6e1f7 0%, #f6f5fa 70%);
+  --ls-bg-accent: var(--ls-bg);
   --ls-surface: #ffffff;
   --ls-surface-sunken: #f0eef7;
   --ls-border: #ddd9e8;
@@ -47,14 +47,14 @@
   --ls-shadow: 0 1px 2px rgba(24, 18, 45, 0.06), 0 8px 24px rgba(24, 18, 45, 0.08);
   --ls-shadow-lg: 0 2px 4px rgba(24, 18, 45, 0.08), 0 18px 48px rgba(24, 18, 45, 0.16);
 
-  --ls-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  --ls-font: Arial, "Helvetica Neue", Helvetica, sans-serif;
   --ls-measure: 68ch;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --ls-bg: #100d1c;
-    --ls-bg-accent: radial-gradient(ellipse 90% 60% at 50% -10%, #241b40 0%, #100d1c 70%);
+    --ls-bg-accent: var(--ls-bg);
     --ls-surface: #1a1530;
     --ls-surface-sunken: #141024;
     --ls-border: #2e2650;
@@ -142,6 +142,14 @@ img { max-width: 100%; }
   font-weight: 700;
   color: var(--ls-accent);
   margin: 0 0 0.4rem;
+}
+
+.ls-brand {
+  font-family: Georgia, "Times New Roman", serif;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
 }
 
 .ls-lede {
