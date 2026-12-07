@@ -41,7 +41,7 @@
     {/if}
 
     <header class="intro">
-        <p class="ls-eyebrow">Legislative Simulacrum</p>
+        <p class="ls-eyebrow ls-brand">Legislative Simulacrum</p>
         <h1>Welcome, {data.form.username}</h1>
         <p class="ls-lede">
             You are about to meet an AI persona of

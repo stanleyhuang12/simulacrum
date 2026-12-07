@@ -86,7 +86,7 @@
 
 <div class="ls-page">
   <header class="intro">
-    <p class="ls-eyebrow">Legislative Simulacrum</p>
+    <p class="ls-eyebrow ls-brand">Legislative Simulacrum</p>
     <h1>Practice your advocacy with a virtual lawmaker</h1>
     <p class="ls-lede">
       Tell us about yourself and the policy you are advocating for, then choose who you would
