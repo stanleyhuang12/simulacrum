@@ -340,7 +340,7 @@
 
 <div class="ls-page">
     <header class="intro">
-        <p class="ls-eyebrow">Step 3 of 3 · Feedback</p>
+        <p class="ls-eyebrow">Feedback</p>
         <h1>Your session report</h1>
         <p class="ls-lede">
             Here is what happened in your meeting, and what an advocacy coach makes of it. You can
