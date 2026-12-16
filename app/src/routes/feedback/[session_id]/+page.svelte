@@ -1,8 +1,7 @@
 <script lang="ts">
     /*
-      The feedback page closes the loop: it pulls the full transcript and the
-      advocacy trainer's synthesis, shows both on screen, and offers the same
-      material as a downloadable PDF report.
+      The session report includes the conversation, the participant's reflection
+      and the coach's feedback on screen and in the downloadable PDF.
     */
     import Notification from "$models/Notification.svelte";
     import { onMount } from "svelte";
@@ -21,6 +20,7 @@
         state: string;
         ideology: string;
         full_transcript: string;
+        reflection: string | null;
         trainer_agent_feedback: string;
         conversation_turns: number;
         timestamp: string;
@@ -91,7 +91,7 @@
 
     onMount(loadFeedback);
 
-    function generateComprehensivePDF(data: any) {
+    function generateComprehensivePDF(data: Feedback) {
         const pdf = new jsPDF();
         const pageWidth = pdf.internal.pageSize.width;
         const pageHeight = pdf.internal.pageSize.height;
@@ -189,6 +189,11 @@
             checkPageBreak(lineHeight);
             pdf.text(line, margin, y);
             y += lineHeight;
+        }
+
+        if (data.reflection) {
+            addSectionHeader("Your reflection");
+            addText(data.reflection, 11);
         }
 
         // ==========================================
@@ -380,11 +385,21 @@
                 </dl>
                 <p class="topic"><strong>Topic:</strong> {feedbackData.policy_topic}</p>
 
+                {#if feedbackData.reflection}
+                    <p class="ls-footnote">The PDF includes your reflection.</p>
+                {/if}
                 <div class="actions">
                     <button class="ls-btn" onclick={downloadPDF}>Download the full report (PDF)</button>
                     <a class="ls-btn ls-btn--secondary" href="/form">Run another session</a>
                 </div>
             </section>
+
+            {#if feedbackData.reflection}
+                <section class="ls-card">
+                    <h2>Your reflection</h2>
+                    <p class="reflection">{feedbackData.reflection}</p>
+                </section>
+            {/if}
 
             <section class="ls-card">
                 <h2>What your coach noticed</h2>
@@ -473,7 +488,12 @@
 
     .actions a { text-decoration: none; }
 
-    .coach-feedback {
+    .reflection {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .reflection, .coach-feedback {
         max-width: var(--ls-measure);
         color: var(--ls-text-muted);
     }

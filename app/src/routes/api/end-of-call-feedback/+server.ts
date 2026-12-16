@@ -73,6 +73,7 @@ export const GET: RequestHandler = async (event) => {
             state: d.state,
             ideology: d.ideology,
             full_transcript: fullTranscript,
+            reflection: d.userSensemaking.reflection?.trim() || null,
             trainer_agent_feedback: trainerFeedback,
             conversation_turns: d.conversation_turn,
             timestamp: new Date().toISOString()

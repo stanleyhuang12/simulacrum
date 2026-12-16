@@ -293,7 +293,7 @@
         <h1>How did that go?</h1>
         <p class="ls-lede">
             Before you see your feedback, talk through the meeting out loud. Thinking aloud is
-            part of the exercise — pause as often as you like.
+            part of the exercise so feel free to pause as often as you like.
         </p>
     </header>
 
@@ -340,7 +340,7 @@
                 disabled={!hasRecording || recorderState === "submitting"}
             >
                 {#if recorderState === "submitting"}<span class="ls-spinner"></span>{/if}
-                {recorderState === "submitting" ? "Saving…" : "Done — see my feedback"}
+                {recorderState === "submitting" ? "Saving…" : "Done and see my feedback"}
             </button>
         </div>
 
