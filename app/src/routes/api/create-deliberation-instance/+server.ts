@@ -42,11 +42,10 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
             guardrail_reason: null,
             guardrail_timestamp: null,
         });
-    } catch (err: any) {
-        console.error("Failed to create deliberation in PostgreSQL:", err);
-        return error(500, `Deliberation not created in PostgreSQL: ${err}`);
+    } catch (err) {
+        console.error("Failed to save deliberation:", err);
+        return error(500, "Could not save the meeting session.");
     }
 
-    console.log('Deliberation event created in PostgreSQL for session', userID);
     return json({ userID }, { status: 201 });
 };

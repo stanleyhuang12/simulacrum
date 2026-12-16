@@ -1,14 +1,16 @@
 <script lang="ts">
+  import Notification from "$models/Notification.svelte";
   import { enhance } from "$app/forms";
   import { fade } from "svelte/transition";
   import {
-    random_lawmaker_persona_generator,
+    randomElement,
     genders,
     ethnicities,
     ageBrackets,
     ideology as ideologies,
     usStates
   } from "$models/+utils";
+  import { lawmakers, matchLawmaker, avatarAssets, type Lawmaker } from "$lib/lawmakers";
   import type { ActionData } from "./$types";
 
   let { form }: { form: ActionData } = $props();
@@ -58,16 +60,24 @@
     )
   );
 
+  const matched = $derived(matchLawmaker(lawmaker));
+  const assets = $derived(avatarAssets(matched?.id));
+  let preview = $state<"listening" | "speaking" | null>(null);
+  let previewFailed = $state(false);
+
+  function chooseProfile(person: Lawmaker) {
+    preview = null;
+    previewFailed = false;
+    lawmaker.lawmaker_name = person.name;
+    lawmaker.gender = person.gender;
+    lawmaker.ethnicity = person.ethnicity;
+    lawmaker.age = person.age;
+  }
+
   function generateRandom() {
-    const persona = random_lawmaker_persona_generator();
-    lawmaker = {
-      lawmaker_name: persona.lawmaker_name,
-      gender: persona.gender,
-      ethnicity: persona.ethnicity,
-      age: persona.age,
-      state: persona.state,
-      ideology: persona.ideology
-    };
+    chooseProfile(randomElement(lawmakers.filter((p) => p.id !== matched?.id)));
+    lawmaker.state = randomElement(usStates);
+    lawmaker.ideology = randomElement(ideologies);
     mode = "random";
   }
 
@@ -95,9 +105,8 @@
   </header>
 
   {#if form?.server_error}
-    <div class="ls-banner ls-banner--error server-error" transition:fade>
-      <span aria-hidden="true">⚠</span>
-      <span>{form.server_error}</span>
+    <div class="server-error">
+      <Notification error title="Meeting setup failed" message={form.server_error} />
     </div>
   {/if}
 
@@ -187,10 +196,28 @@
       <section class="ls-card">
         <h2>Who you will meet</h2>
 
+        <label class="ls-field library">
+          <span>Lawmaker library</span>
+          <select class="ls-select" value={mode === "random" ? matched?.id : ""}
+            onchange={(event) => {
+              const person = lawmakers.find((p) => p.id === event.currentTarget.value);
+              if (person) {
+                chooseProfile(person);
+                if (!lawmaker.state) lawmaker.state = randomElement(usStates);
+                mode = "random";
+              }
+            }}>
+            <option disabled value="">Choose a profile…</option>
+            {#each lawmakers as person}
+              <option value={person.id}>{person.name} · {person.age} · {genderLabels[person.gender]} · {ethnicityLabels[person.ethnicity]}</option>
+            {/each}
+          </select>
+        </label>
+
         {#if mode === "none"}
-          <div class="chooser" transition:fade>
+          <div class="chooser">
             <p class="ls-lede">
-              You can meet a randomly generated lawmaker, or describe one yourself.
+              Choose a fictional lawmaker from the library, select one at random, or describe your own.
             </p>
             <button class="ls-btn" type="button" onclick={generateRandom}>
               Generate a random lawmaker
@@ -202,22 +229,56 @@
         {/if}
 
         {#if mode === "random"}
-          <div class="fields" transition:fade>
-            <dl class="summary">
-              <div><dt>Name</dt><dd>{lawmaker.lawmaker_name}</dd></div>
-              <div><dt>Gender</dt><dd>{genderLabels[lawmaker.gender] ?? lawmaker.gender}</dd></div>
-              <div><dt>Ethnicity</dt><dd>{ethnicityLabels[lawmaker.ethnicity] ?? lawmaker.ethnicity}</dd></div>
-              <div><dt>Age</dt><dd>{lawmaker.age}</dd></div>
-              <div><dt>State</dt><dd>{lawmaker.state}</dd></div>
-              <div><dt>Political orientation</dt><dd>{lawmaker.ideology}</dd></div>
-            </dl>
+          <div class="fields">
+            {#if matched && assets}
+              <div class="profile">
+                {#if preview}
+                  {#key preview}
+                    <video class="portrait" aria-label={`${matched.name} ${preview}`}
+                      src={assets[preview]} poster={assets.portrait} muted autoplay playsinline
+                      onended={() => preview = null}
+                      onerror={() => { preview = null; previewFailed = true; }}></video>
+                  {/key}
+                {:else}
+                  <img class="portrait" src={assets.portrait} alt={`Simulated portrait of ${matched.name}`} />
+                {/if}
+                <div class="details">
+                  <strong>{matched.name}</strong>
+                  <div>{matched.age} · {genderLabels[matched.gender]}</div>
+                  <div>{ethnicityLabels[matched.ethnicity]}</div>
+                  <p class="ls-hint">Silent video preview</p>
+                  <div class="preview">
+                    {#each ["listening", "speaking"] as const as clip}
+                      <button type="button" class="ls-btn" class:ls-btn--secondary={preview !== clip}
+                        aria-pressed={preview === clip}
+                        onclick={() => { previewFailed = false; preview = preview === clip ? null : clip; }}>
+                        {clip === "listening" ? "Listening" : "Speaking"}
+                      </button>
+                    {/each}
+                  </div>
+                  {#if previewFailed}
+                    <p class="ls-hint" role="status">Video preview unavailable.</p>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+            <label class="ls-field">
+              <span>State</span>
+              <select class="ls-select" name="state" bind:value={lawmaker.state}>
+                {#each usStates as state}<option value={state}>{state}</option>{/each}
+              </select>
+            </label>
+            <label class="ls-field">
+              <span>Political orientation</span>
+              <select class="ls-select" name="ideology" bind:value={lawmaker.ideology}>
+                {#each ideologies as ideology}<option value={ideology}>{ideology}</option>{/each}
+              </select>
+            </label>
 
             <input type="hidden" name="lawmaker_name" value={lawmaker.lawmaker_name} />
             <input type="hidden" name="gender" value={lawmaker.gender} />
             <input type="hidden" name="ethnicity" value={lawmaker.ethnicity} />
             <input type="hidden" name="age" value={lawmaker.age} />
-            <input type="hidden" name="state" value={lawmaker.state} />
-            <input type="hidden" name="ideology" value={lawmaker.ideology} />
 
             <div class="row">
               <button class="ls-btn ls-btn--secondary" type="button" onclick={generateRandom}>
@@ -231,7 +292,7 @@
         {/if}
 
         {#if mode === "specify"}
-          <div class="fields" transition:fade>
+          <div class="fields">
             <label class="ls-field">
               <span>Name</span>
               <input
@@ -321,6 +382,9 @@
               <span class="ls-hint">Selected: <strong>{lawmaker.ideology}</strong></span>
             </div>
 
+            {#if lawmaker.age && lawmaker.gender && lawmaker.ethnicity && !matched}
+              <p class="ls-hint">This combination has no matching portrait. You can continue with audio and initials, or choose a library profile above.</p>
+            {/if}
             <button class="ls-btn ls-btn--secondary" type="button" onclick={generateRandom}>
               Generate one for me instead
             </button>
@@ -328,13 +392,7 @@
         {/if}
 
         {#if lawmakerIncomplete}
-          <div class="ls-banner ls-banner--error" transition:fade>
-            <span aria-hidden="true">⚠</span>
-            <div>
-              <strong>Lawmaker profile incomplete.</strong>
-              <p style="margin:0.2rem 0 0">Fill in every lawmaker field before submitting.</p>
-            </div>
-          </div>
+          <Notification error title="Incomplete lawmaker profile" message="Complete all fields in the lawmaker profile before submitting." />
         {/if}
       </section>
     </div>
@@ -365,6 +423,21 @@
     max-width: var(--ls-measure);
     margin-bottom: 1.75rem;
   }
+
+  .library { margin-top: 1rem; }
+  .library select { min-width: 0; text-overflow: ellipsis; }
+  .profile {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+  }
+  .portrait { width: min(100%, 13rem); aspect-ratio: 1; border-radius: var(--ls-radius); }
+  .details { font-size: 0.9rem; color: var(--ls-text-muted); }
+  .details strong { font-size: 1.1rem; color: var(--ls-text); }
+  .details p { margin: 1rem 0 0.3rem; }
+  .preview { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .preview button { padding: 0.45rem 0.7rem; font-size: 0.85rem; }
 
   .server-error {
     margin-bottom: 1.25rem;
@@ -400,31 +473,6 @@
 
   .row > .ls-field {
     flex: 1 1 10rem;
-  }
-
-  .summary {
-    margin: 0;
-    display: grid;
-    gap: 0.55rem;
-  }
-
-  .summary > div {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    padding-bottom: 0.55rem;
-    border-bottom: 1px solid var(--ls-border);
-  }
-
-  .summary dt {
-    color: var(--ls-text-muted);
-    font-size: 0.88rem;
-  }
-
-  .summary dd {
-    margin: 0;
-    font-weight: 600;
-    text-align: right;
   }
 
   .slider {

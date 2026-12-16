@@ -1,6 +1,6 @@
 <script lang="ts">
+    import Notification from "$models/Notification.svelte";
     import { onMount, onDestroy } from "svelte";
-    import { fade } from "svelte/transition";
     import { goto } from "$app/navigation";
     import type { PageProps } from "./$types";
 
@@ -171,6 +171,8 @@
         canvasEl.height = Math.floor(cssHeight * scale);
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
+        ctx.strokeStyle = getComputedStyle(canvasEl).getPropertyValue("--ls-seafoam");
+        ctx.lineWidth = 2;
         const bufferLength = audioAnalyser.fftSize;
         const dataArray = new Uint8Array(bufferLength);
 
@@ -179,10 +181,7 @@
             drawId = requestAnimationFrame(render);
             audioAnalyser.getByteTimeDomainData(dataArray);
 
-            ctx!.fillStyle = "#171227";
-            ctx!.fillRect(0, 0, cssWidth, cssHeight);
-            ctx!.lineWidth = 2;
-            ctx!.strokeStyle = "#9c8bff";
+            ctx!.clearRect(0, 0, cssWidth, cssHeight);
             ctx!.beginPath();
 
             const sliceWidth = cssWidth / bufferLength;
@@ -308,14 +307,14 @@
 
         <div class="controls">
             {#if recorderState === "recording"}
-                <button class="ls-btn ls-btn--secondary" onclick={pauseRecording}>⏸ Pause</button>
+                <button class="ls-btn ls-btn--secondary" onclick={pauseRecording}>Pause</button>
             {:else}
                 <button
                     class="ls-btn"
                     onclick={startRecording}
                     disabled={recorderState === "submitting"}
                 >
-                    {hasRecording ? "⏺ Resume" : "⏺ Record"}
+                    {hasRecording ? "Resume" : "Record"}
                 </button>
             {/if}
 
@@ -338,17 +337,9 @@
         </div>
 
         {#if errorMessage}
-            <div class="ls-banner ls-banner--error" transition:fade>
-                <span aria-hidden="true">⚠</span>
-                <span>{errorMessage}</span>
-            </div>
-        {/if}
-
-        {#if statusMessage && !errorMessage}
-            <div class="ls-banner ls-banner--success" transition:fade>
-                <span aria-hidden="true">✓</span>
-                <span>{statusMessage}</span>
-            </div>
+            <Notification error title="Recording issue" message={errorMessage} />
+        {:else if statusMessage}
+            <Notification title="Recording status" message={statusMessage} />
         {/if}
     </section>
 </div>
@@ -374,7 +365,7 @@
         transition: border-color 0.2s ease;
     }
 
-    .waveform[data-state="recording"] { border-color: var(--ls-danger); }
+    .waveform[data-state="recording"] { border-color: var(--ls-success); }
 
     .waveform canvas {
         display: block;

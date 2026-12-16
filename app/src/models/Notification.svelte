@@ -1,57 +1,58 @@
 <script lang="ts">
-    import { fade } from "svelte/transition";
-
-    let { alertMessage, onClose } = $props<{
-        alertMessage: string;
-        onClose: () => void;
-    }>();
+    let { title, message, error = false, onClose }: {
+        title: string;
+        message: string;
+        error?: boolean;
+        onClose?: () => void;
+    } = $props();
 </script>
 
-<div class="notification" role="status" in:fade out:fade>
-    <span class="notification-icon" aria-hidden="true">🔔</span>
-    <p class="notification-text">{alertMessage}</p>
-    <button class="notification-close" onclick={onClose} aria-label="Dismiss notification">×</button>
+<div class="notice" class:error role={error ? "alert" : "status"}>
+    <div>
+        <strong>{title}</strong>
+        <p>{message}</p>
+    </div>
+    {#if onClose}
+        <button type="button" onclick={onClose} aria-label="Dismiss notification">×</button>
+    {/if}
 </div>
 
 <style>
-    .notification {
-        position: fixed;
-        top: 1.5rem;
-        right: 1.5rem;
-        z-index: 1000;
-        max-width: min(calc(100vw - 3rem), 380px);
+    .notice {
         display: flex;
-        gap: 0.75rem;
+        justify-content: space-between;
         align-items: flex-start;
-        padding: 1rem 1.1rem;
-        background: var(--ls-surface);
-        color: var(--ls-text);
-        border: 1px solid var(--ls-border-strong);
-        border-left: 3px solid var(--ls-accent);
-        border-radius: var(--ls-radius);
-        box-shadow: var(--ls-shadow-lg);
+        gap: 0.75rem;
+        padding: 0.9rem 1rem;
+        background: var(--ls-accent-soft);
+        border-block: 1px solid var(--ls-border);
+        overflow-wrap: anywhere;
     }
 
-    .notification-icon {
-        font-size: 1.1rem;
-        line-height: 1.5;
+    strong {
+        color: var(--ls-accent);
+        font: 600 1.05rem/1.3 var(--ls-serif);
     }
 
-    .notification-text {
-        flex: 1;
-        margin: 0;
-        font-size: 0.92rem;
+    p {
+        margin: 0.2rem 0 0;
+        font-size: 0.94rem;
     }
 
-    .notification-close {
-        background: none;
+    .error { background: var(--ls-surface-sunken); }
+    .error strong { color: var(--ls-danger); }
+
+    button {
+        flex: none;
+        width: 2rem;
+        height: 2rem;
+        margin: -0.3rem -0.5rem 0 0;
         border: none;
-        color: var(--ls-text-faint);
+        background: transparent;
+        color: var(--ls-accent);
+        font-size: 1.35rem;
         cursor: pointer;
-        font-size: 1.3rem;
-        line-height: 1;
-        padding: 0 0.15rem;
     }
 
-    .notification-close:hover { color: var(--ls-text); }
+    button:hover { background: var(--ls-surface); }
 </style>

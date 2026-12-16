@@ -181,19 +181,6 @@ export type Persona = {
     "ideology":  "Very conservative" | "Conservative" | "Moderate" | "Liberal" | "Very liberal";
 }; 
 
-export const neutralNames = [
-  "Bright Star",
-  "Silver Leaf",
-  "Moonbeam",
-  "Golden Echo",
-  "Crimson Cloud",
-  "Twilight Spark",
-  "Aurora Mist",
-  "Shadow Flicker",
-  "Echo Vale",
-  "Frost Whisper"
-];
-
 export const genders: Persona["gender"][] = ["female", "male", "nonbinary", "prefer-not-to-say"];
 export const ethnicities: Persona["ethnicity"][] = [
   "hispanic-latino",
@@ -224,18 +211,6 @@ export const usStates: USState[] = [
 
 export function randomElement<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
-}
-
-export function random_lawmaker_persona_generator(): Persona {
-  return {
-    lawmaker_name: randomElement(neutralNames),
-    gender: randomElement(genders),
-    ethnicity: randomElement(ethnicities),
-    // race: randomElement(races),
-    age: randomElement(ageBrackets),
-    state: randomElement(usStates),
-    ideology: randomElement(ideology),
-  };
 }
 
 export type VirtualLawmakerInstructionsTemplateType = Record<

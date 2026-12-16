@@ -3,7 +3,6 @@
     import { fade } from "svelte/transition";
     import { goto } from '$app/navigation';
     import Notification from "$models/Notification.svelte";
-    import failed_image from "$db/static_failed_images.png";
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
@@ -15,11 +14,8 @@
     let secondsLeft = $state(Math.round(JOIN_DELAY_MS / 1000));
     let ready = $state(false);
     let showNotification = $state(false);
+    let imageFailed = $state(false);
     let timer: ReturnType<typeof setInterval>;
-
-    const alertMessage = $derived(
-        `${data.form.lawmaker_name} has joined the meeting and is inviting you in. Click join whenever you are ready.`
-    );
 
     onMount(() => {
         timer = setInterval(() => {
@@ -36,15 +32,11 @@
 </script>
 
 <div class="ls-page ls-page--narrow">
-    {#if showNotification}
-        <Notification alertMessage={alertMessage} onClose={() => (showNotification = false)} />
-    {/if}
-
     <header class="intro">
         <p class="ls-eyebrow ls-brand">Legislative Simulacrum</p>
         <h1>Welcome, {data.form.username}</h1>
         <p class="ls-lede">
-            You are about to meet an AI persona of
+            You are about to meet
             <strong>{data.form.lawmaker_name}</strong>, a
             <strong>{data.form.ideology.toLowerCase()}</strong> lawmaker from
             <strong>{data.form.state}</strong>, to discuss
@@ -54,10 +46,11 @@
 
     <div class="ls-card briefing">
         <div class="avatar-box">
-            {#if data.avatarUrl}
-                <img class="avatar" src={data.avatarUrl} alt="Portrait of {data.form.lawmaker_name}" />
+            {#if data.avatarUrl && !imageFailed}
+                <img class="avatar" src={data.avatarUrl} alt="Simulated portrait of {data.form.lawmaker_name}"
+                    onerror={() => imageFailed = true} />
             {:else}
-                <img class="avatar" src={failed_image} alt="Lawmaker portrait unavailable" />
+                <span class="avatar initial" aria-hidden="true">{data.form.lawmaker_name.slice(0, 1)}</span>
             {/if}
             <p class="caption">{data.form.lawmaker_name}</p>
         </div>
@@ -70,11 +63,16 @@
                 <li>Reflect on the conversation and get written feedback</li>
             </ul>
 
-            {#if data.avatarFailed}
-                <div class="ls-banner ls-banner--info">
-                    <span aria-hidden="true">ℹ</span>
-                    <span>We could not generate a portrait this time. The conversation is unaffected.</span>
-                </div>
+            {#if !data.avatarUrl || imageFailed}
+                <p class="ls-hint">Your meeting will use audio and an initial in place of a portrait.</p>
+            {/if}
+
+            {#if showNotification}
+                <Notification
+                    title="Meeting ready"
+                    message={`${data.form.lawmaker_name} has joined the meeting.`}
+                    onClose={() => (showNotification = false)}
+                />
             {/if}
 
             <div class="join-row">
@@ -93,11 +91,11 @@
     </div>
 
     <p class="ls-footnote disclaimer">
-        <strong>Disclaimer:</strong> This experience uses an AI-generated simulation of a public
-        official for educational and training purposes only. The views expressed do not represent
-        real individuals, institutions, or policy positions. The portrait is AI-generated and may
-        contain visual discrepancies. Only the lawmaker's political orientation and location are
-        used to shape the conversation.
+        This training exercise uses a fictional lawmaker and an AI-generated voice.
+        The views expressed do not represent real individuals or institutions.
+        {#if data.avatarUrl}
+            The animated portrait uses prerecorded movements that may differ from the spoken words.
+        {/if}
     </p>
 
     <p class="ls-footnote">
@@ -120,6 +118,7 @@
 
     @media (max-width: 620px) {
         .briefing { grid-template-columns: 1fr; }
+        .avatar-box { width: min(100%, 9rem); justify-self: center; }
     }
 
     .avatar-box {
@@ -135,6 +134,13 @@
         border-radius: var(--ls-radius);
         border: 1px solid var(--ls-border);
         background: var(--ls-surface-sunken);
+    }
+
+    .initial {
+        display: grid;
+        place-items: center;
+        font-size: 3rem;
+        color: var(--ls-accent);
     }
 
     .caption {

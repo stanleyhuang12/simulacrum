@@ -1,4 +1,8 @@
 <script lang="ts">
+    import LawmakerAvatar from "$lib/LawmakerAvatar.svelte";
+    import { playSpeech } from "$lib/speech";
+    import { TranscriptionTurn } from "$lib/transcription";
+    import Notification from "$models/Notification.svelte";
     import { onMount, onDestroy, tick } from "svelte";
     import { goto } from "$app/navigation";
     import { fade } from "svelte/transition";
@@ -19,22 +23,27 @@
 
     type Line = { speaker: "you" | "lawmaker"; text: string };
 
-    const statusCopy: Record<CallStatus, string> = {
+    let replyAudio = $state<AbortController>();
+    const statusCopy: Record<CallStatus, string> = $derived({
         connecting: "Connecting…",
         muted: "Your mic is off",
         listening: "Listening",
-        transcribing: "Hearing you…",
-        thinking: `${data.lawmaker.name} is thinking…`,
+        transcribing: "Transcribing…",
+        thinking: replyAudio ? "Starting audio…" : "Preparing response…",
         speaking: `${data.lawmaker.name} is speaking`,
-        error: "Something went wrong"
-    };
+        error: "Meeting interrupted"
+    });
 
     let status = $state<CallStatus>("connecting");
     let transcript = $state<Line[]>([]);
     let errorMessage = $state<string | null>(null);
     let winddown = $state(false);
     let micOn = $state(false);
-    let camOn = $state(false);
+    let mirrored = $state(false);
+    let cameraBusy = $state(false);
+    let cameraError = $state<string | null>(null);
+    let cameraIds = $state<string[]>([]);
+    let cameraId: string | undefined;
     let ending = $state(false);
     let transcriptEl = $state<HTMLDivElement | null>(null);
 
@@ -46,57 +55,60 @@
     /* ------------------------------------------------------------- media/rtc */
 
     let audioStream = $state<MediaStream | undefined>(undefined);
-    let videoStream: MediaStream | undefined;
+    let videoStream = $state<MediaStream>();
+    const camOn = $derived(Boolean(videoStream));
     let videoElem = $state<HTMLVideoElement | null>(null);
-    let remoteAudioElem: HTMLAudioElement | undefined;
-    let currentAudio: HTMLAudioElement | undefined;
+    let playback: AudioContext | undefined;
+    const call = new AbortController();
+    const turn = new TranscriptionTurn();
 
     let peerConnection: RTCPeerConnection | null = null;
     let dc: RTCDataChannel | null = null;
-    let ephemeralKey: string | null = null;
 
     let awaitTime = new Date();
-    let startTime = new Date();
-    let endTime = new Date();
 
     onMount(async () => {
+        navigator.mediaDevices?.addEventListener("devicechange", refreshCameras);
         try {
-            await establishOAIConnection();
+            const res = await fetch("/api/ephemeral-key-for-transcription", { method: "POST", signal: call.signal });
+            const session = await res.json();
+            if (!res.ok || !session?.ephemeralKey) {
+                status = "error";
+                errorMessage = session?.message || "Could not start OpenAI Realtime transcription. Please reload the page.";
+                return;
+            }
+            if (ending) return;
+            await establishOAIConnection(session.ephemeralKey);
+            if (ending) return;
             status = "muted";
         } catch (err) {
-            console.error("Could not start the call:", err);
+            closeAudioConnection();
+            if (ending) return;
             status = "error";
-            errorMessage =
-                "We could not reach your microphone or the speech service. Check your browser's microphone permission and reload the page.";
+            errorMessage = err instanceof DOMException && ["NotAllowedError", "NotFoundError", "NotReadableError"].includes(err.name)
+                ? "Check your microphone connection and browser permissions, then reload the page."
+                : "The browser could not connect to OpenAI Realtime. Check your network and reload the page.";
             return;
         }
-        getVideoStream();
+        if (!ending && !camOn) startCamera();
     });
 
     onDestroy(() => teardown());
 
-    async function establishOAIConnection() {
-        const pc = new RTCPeerConnection();
-
-        if (!ephemeralKey) {
-            const res = await fetch("/api/ephemeral-key-for-transcription", { method: "POST" });
-            if (!res.ok) throw new Error(`Ephemeral key request failed: ${res.status}`);
-            ephemeralKey = (await res.json()).ephemeralKey;
-        }
-
+    async function establishOAIConnection(ephemeralKey: string) {
         /* Start muted — the advocate opts in before anything is transcribed. */
         audioStream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         });
+        if (ending) {
+            closeAudioConnection();
+            return;
+        }
         audioStream.getAudioTracks().forEach((t) => (t.enabled = false));
         micOn = false;
 
-        remoteAudioElem = document.createElement("audio");
-        remoteAudioElem.autoplay = true;
-        pc.ontrack = (e) => {
-            if (remoteAudioElem) remoteAudioElem.srcObject = e.streams[0];
-        };
-
+        const pc = new RTCPeerConnection();
+        peerConnection = pc;
         dc = pc.createDataChannel("oai-events");
         dc.addEventListener("message", receiveEmittedEvents);
 
@@ -107,6 +119,7 @@
 
         const sdpResponse = await fetch("https://api.openai.com/v1/realtime/calls", {
             method: "POST",
+            signal: call.signal,
             body: offer.sdp,
             headers: {
                 Authorization: `Bearer ${ephemeralKey}`,
@@ -115,12 +128,11 @@
         });
 
         if (!sdpResponse.ok) {
-            throw new Error(`SDP negotiation failed: ${sdpResponse.status} ${await sdpResponse.text()}`);
+            throw new Error(`SDP negotiation failed: ${sdpResponse.status}`);
         }
 
         await pc.setRemoteDescription({ type: "answer", sdp: await sdpResponse.text() });
 
-        peerConnection = pc;
         awaitTime = new Date();
     }
 
@@ -133,64 +145,132 @@
         audioStream.getAudioTracks().forEach((t) => (t.enabled = next));
         micOn = next;
         status = next ? "listening" : "muted";
-        if (next) awaitTime = new Date();
+        if (next) {
+            if (!turn.pending) awaitTime = new Date();
+            // Unlock audio on the user gesture, before the first asynchronous reply.
+            try {
+                playback ??= new AudioContext({ latencyHint: "interactive" });
+                void playback.resume().catch(() => {});
+            } catch {
+                // Text replies remain available on browsers without Web Audio.
+            }
+        }
     }
 
-    async function getVideoStream() {
+    async function refreshCameras() {
+        if (!videoStream || !navigator.mediaDevices?.enumerateDevices) return;
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        cameraIds = devices.filter((d) => d.kind === "videoinput" && d.deviceId).map((d) => d.deviceId);
+    }
+
+    function stopCamera() {
+        videoStream?.getTracks().forEach((track) => track.stop());
+        videoStream = undefined;
+        if (videoElem) videoElem.srcObject = null;
+    }
+
+    async function openPreview(lens: MediaTrackConstraints) {
+        // Only the microphone goes to WebRTC. This is a small local preview.
         try {
-            if (!navigator.mediaDevices?.getUserMedia) return;
-            videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
-            await tick();
-            if (videoElem) videoElem.srcObject = videoStream;
-            camOn = true;
+            return await navigator.mediaDevices.getUserMedia({
+                video: {
+                    ...lens,
+                    width: { ideal: 640, max: 640 },
+                    height: { ideal: 480, max: 480 },
+                    frameRate: { ideal: 20, max: 20 }
+                }
+            });
         } catch (err) {
-            console.error("Failed to get video stream:", err);
-            camOn = false;
+            // Some cameras expose fixed resolutions or frame rates.
+            if (ending || !(err instanceof DOMException) || err.name !== "OverconstrainedError") throw err;
+            return navigator.mediaDevices.getUserMedia({
+                video: { ...lens, width: 640, height: 480, frameRate: 20 }
+            });
         }
     }
 
-    function toggleCamera() {
-        if (camOn && videoStream) {
-            videoStream.getVideoTracks().forEach((t) => t.stop());
-            if (videoElem) videoElem.srcObject = null;
-            videoStream = undefined;
-            camOn = false;
-        } else {
-            getVideoStream();
+    async function startCamera(nextId?: string) {
+        if (cameraBusy || ending) return;
+        cameraBusy = true;
+        cameraError = null;
+        // Mobile browsers may require releasing the current lens before switching.
+        stopCamera();
+        try {
+            const preferred = cameraId ? { deviceId: { ideal: cameraId } } : { facingMode: "user" };
+            let stream: MediaStream;
+            try {
+                stream = await openPreview(nextId ? { deviceId: { exact: nextId } } : preferred);
+            } catch (err) {
+                if (!nextId || ending || (err instanceof DOMException && err.name === "NotAllowedError")) throw err;
+                stream = await openPreview(preferred);
+                cameraError = "The selected camera is unavailable. Your video has resumed.";
+            }
+            if (ending || !videoElem) {
+                stream.getTracks().forEach((track) => track.stop());
+                return;
+            }
+            videoStream = stream;
+            videoElem.srcObject = stream;
+            const track = stream.getVideoTracks()[0];
+            cameraId = track.getSettings().deviceId;
+            track.onended = () => {
+                if (videoStream !== stream) return;
+                stopCamera();
+                cameraError = "The camera disconnected. Select Start video to reconnect.";
+            };
+            refreshCameras();
+        } catch {
+            cameraError = "Check your camera connection and browser permissions, then select Start video. You can continue with audio only.";
+        } finally {
+            cameraBusy = false;
         }
+    }
+
+    function switchCamera() {
+        const current = cameraIds.indexOf(cameraId ?? "");
+        startCamera(cameraIds[(current + 1) % cameraIds.length]);
     }
 
     /* ------------------------------------------------------ transcription in */
 
-    async function receiveEmittedEvents(evt: MessageEvent) {
+    function receiveEmittedEvents(evt: MessageEvent) {
+        if (ending) return;
         try {
             const event = JSON.parse(evt.data);
-
             if (event.type === "error") {
-                console.error("OpenAI session error:", event);
+                errorMessage = "Realtime reported a transcription error. If this continues, reload the meeting.";
                 return;
             }
 
+            const id = event.item_id;
+            if (busy || !id) return;
             switch (event.type) {
                 case "input_audio_buffer.speech_started":
+                case "input_audio_buffer.committed":
                 case "conversation.item.input_audio_transcription.started":
-                    startTime = new Date();
-                    if (micOn && status === "listening") status = "transcribing";
-                    break;
-
-                case "conversation.item.input_audio_transcription.completed": {
-                    endTime = new Date();
-                    const text: string = event.transcript;
-                    if (!text || !text.trim()) {
-                        if (micOn) status = "listening";
-                        break;
+                    if (micOn) {
+                        turn.start(id);
+                        if (turn.pending) status = "transcribing";
                     }
-                    await processUserInput(text.trim());
+                    break;
+                case "input_audio_buffer.speech_stopped":
+                    turn.stop(id);
+                    break;
+                case "conversation.item.input_audio_transcription.failed":
+                case "conversation.item.input_audio_transcription.completed": {
+                    const failed = event.type.endsWith(".failed");
+                    if (failed) errorMessage = "Some speech could not be transcribed. Please repeat it.";
+                    // Some sessions deliver only the completed transcription.
+                    if (micOn) turn.start(id);
+                    const result = turn.complete(id, failed ? "" : event.transcript ?? "");
+                    if (!result) return;
+                    if (result.text) void processUserInput(result.text, result.start, result.end);
+                    else status = micOn ? "listening" : "muted";
                     break;
                 }
             }
         } catch (err) {
-            console.error("Error handling OAI data-channel event:", err);
+            console.error("Error handling Realtime event:", err);
         }
     }
 
@@ -202,17 +282,17 @@
 
     /* ------------------------------------------------------------ agent turn */
 
-    async function processUserInput(text: string) {
-        await appendLine({ speaker: "you", text });
-
+    async function processUserInput(text: string, startTime: Date, endTime: Date) {
         /* Hold the mic closed for the whole turn so the agent's voice is not
            transcribed back as the advocate. */
         audioStream?.getAudioTracks().forEach((t) => (t.enabled = false));
         status = "thinking";
         errorMessage = null;
+        void appendLine({ speaker: "you", text });
 
         try {
             const res = await fetch("/api/manage-deliberation-instance", {
+                signal: call.signal,
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "include",
@@ -224,7 +304,9 @@
                 })
             });
 
+            if (ending) return;
             if (res.status === 403) {
+                teardown();
                 goto("/forbidden");
                 return;
             }
@@ -235,61 +317,54 @@
 
             const payload = await res.json();
 
+            if (ending) return;
             if (payload.type === "guardrail.triggered") {
+                teardown();
                 goto("/forbidden");
                 return;
             }
 
             winddown = Boolean(payload.winddown);
-            await appendLine({ speaker: "lawmaker", text: payload.response });
+            void appendLine({ speaker: "lawmaker", text: payload.response });
             await playAgentResponse(payload.response);
         } catch (err) {
+            if (ending) return;
             console.error("Error processing text:", err);
-            status = "error";
-            errorMessage =
-                "The lawmaker could not respond just then. Turn your mic back on and try saying that again.";
+            errorMessage = "The lawmaker could not respond just then. Please try saying that again.";
         } finally {
-            restoreMic();
+            if (!ending) restoreMic();
         }
     }
 
-    async function playAgentResponse(agentResponse: string) {
-        status = "speaking";
-
+    async function playAgentResponse(text: string) {
+        const controller = new AbortController();
+        replyAudio = controller;
         try {
-            const ttsRes = await fetch("/api/text-to-speech", {
+            if (!playback || playback.state !== "running") throw new Error("Playback unavailable");
+            const res = await fetch("/api/text-to-speech", {
                 method: "POST",
-                headers: { "Content-Type": "text/plain" },
-                body: agentResponse
+                signal: controller.signal,
+                headers: { "Content-Type": "text/plain", Accept: "audio/pcm" },
+                body: text
             });
 
-            if (!ttsRes.ok) {
-                console.error("TTS request failed:", ttsRes.status);
-                return;
+            if (!res.ok || !res.body || !res.headers.get("content-type")?.startsWith("audio/pcm")) {
+                throw new Error("Speech request failed");
             }
-
-            const blob = new Blob([await ttsRes.arrayBuffer()], { type: "audio/wav" });
-            const blobURL = URL.createObjectURL(blob);
-            currentAudio = new Audio(blobURL);
-
-            await new Promise<void>((resolve) => {
-                if (!currentAudio) return resolve();
-                currentAudio.onended = () => resolve();
-                currentAudio.onerror = () => resolve();
-                currentAudio.play().catch(() => resolve());
+            await playSpeech(playback, res.body, controller.signal, (playing) => {
+                status = playing ? "speaking" : "thinking";
             });
-
-            URL.revokeObjectURL(blobURL);
-            currentAudio = undefined;
-        } catch (err) {
-            console.error("Could not play the lawmaker's reply:", err);
+        } catch {
+            if (!controller.signal.aborted) {
+                errorMessage = "Audio unavailable. You can read the reply in the transcript and continue speaking.";
+            }
+        } finally {
+            replyAudio = undefined;
         }
     }
 
     function restoreMic() {
         awaitTime = new Date();
-        if (status === "error") return;
-
         if (micOn && audioStream) {
             audioStream.getAudioTracks().forEach((t) => (t.enabled = true));
             status = "listening";
@@ -300,10 +375,7 @@
 
     /* ----------------------------------------------------------------- teardown */
 
-    function teardown() {
-        currentAudio?.pause();
-        currentAudio = undefined;
-
+    function closeAudioConnection() {
         dc?.close();
         dc = null;
 
@@ -315,16 +387,23 @@
 
         audioStream?.getTracks().forEach((t) => t.stop());
         audioStream = undefined;
-
-        videoStream?.getTracks().forEach((t) => t.stop());
-        videoStream = undefined;
-
         micOn = false;
-        camOn = false;
+    }
+
+    function teardown() {
+        ending = true;
+        if (typeof navigator !== "undefined") {
+            navigator.mediaDevices?.removeEventListener("devicechange", refreshCameras);
+        }
+        call.abort();
+        replyAudio?.abort();
+        void playback?.close();
+        playback = undefined;
+        closeAudioConnection();
+        stopCamera();
     }
 
     function completeSimulation() {
-        ending = true;
         teardown();
         goto("/reflection");
     }
@@ -335,7 +414,7 @@
         <div>
             <p class="topic">{data.policyTopic}</p>
             <p class="subtitle">
-                Meeting with {data.lawmaker.name} · {data.lawmaker.state}
+                Meeting with {data.lawmaker.name} from {data.lawmaker.state}
             </p>
         </div>
         <div class="status" data-status={status}>
@@ -345,27 +424,27 @@
     </header>
 
     {#if errorMessage}
-        <div class="ls-banner ls-banner--error call-banner" transition:fade>
-            <span aria-hidden="true">⚠</span>
-            <span>{errorMessage}</span>
-        </div>
+        <Notification error title="Meeting connection" message={errorMessage} />
+    {/if}
+
+    {#if cameraError}
+        <Notification error title="Camera access" message={cameraError} onClose={() => (cameraError = null)} />
     {/if}
 
     {#if winddown}
-        <div class="ls-banner ls-banner--info call-banner" transition:fade>
-            <span aria-hidden="true">⏳</span>
-            <span>
-                Your time with {data.lawmaker.name} is nearly up — bring your ask home, then
-                leave the call when you are ready.
-            </span>
-        </div>
+        <Notification
+            title="Meeting ending soon"
+            message={`Please summarize your request for ${data.lawmaker.name} before leaving the call.`}
+        />
     {/if}
 
     <div class="stage">
         <div class="tiles">
             <figure class="tile" class:active={status === "speaking"}>
-                {#if data.lawmakerAvatarURL}
-                    <img src={data.lawmakerAvatarURL} alt="Portrait of {data.lawmaker.name}" />
+                {#if data.avatar}
+                    {#key data.avatar.portrait}
+                        <LawmakerAvatar avatar={data.avatar} name={data.lawmaker.name} speaking={status === "speaking"} />
+                    {/key}
                 {:else}
                     <div class="tile-placeholder" aria-hidden="true">
                         {data.lawmaker.name?.slice(0, 1) ?? "?"}
@@ -379,7 +458,7 @@
 
             <figure class="tile" class:active={status === "listening" || status === "transcribing"}>
                 <!-- svelte-ignore a11y_media_has_caption -->
-                <video bind:this={videoElem} autoplay playsinline muted></video>
+                <video bind:this={videoElem} class:mirrored autoplay playsinline muted></video>
                 {#if !camOn}
                     <div class="tile-placeholder camera-off" aria-hidden="true">
                         {data.advocate.username?.slice(0, 1) ?? "?"}
@@ -400,8 +479,7 @@
             <div class="transcript" bind:this={transcriptEl}>
                 {#if transcript.length === 0}
                     <p class="transcript-empty">
-                        Turn on your mic and introduce yourself. What you say and what
-                        {data.lawmaker.name} says back will appear here.
+                        The transcript will appear here when you begin speaking.
                     </p>
                 {/if}
                 {#each transcript as line}
@@ -412,10 +490,10 @@
                         <p>{line.text}</p>
                     </div>
                 {/each}
-                {#if status === "thinking"}
+                {#if status === "thinking" && !replyAudio}
                     <div class="line line--lawmaker pending" transition:fade>
                         <span class="line-speaker">{data.lawmaker.name}</span>
-                        <p><span class="ls-spinner"></span> thinking…</p>
+                        <p><span class="ls-spinner"></span> Preparing response…</p>
                     </div>
                 {/if}
             </div>
@@ -423,31 +501,69 @@
     </div>
 
     <div class="controls">
-        <button
-            class="control"
-            class:on={micOn}
-            onclick={toggleMic}
-            disabled={busy || !audioStream}
-            aria-pressed={micOn}
-        >
-            {micOn ? "🎙️" : "🔇"}
-            <span>{micOn ? "Mute" : "Unmute"}</span>
+        {#if replyAudio}
+            <button class="control" onclick={() => replyAudio?.abort()}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 4l12 8-12 8zM19 4v16" />
+                </svg>
+                Skip audio
+            </button>
+        {:else}
+            <button
+                class="control"
+                class:on={micOn}
+                onclick={toggleMic}
+                disabled={busy || !audioStream}
+                aria-pressed={micOn}
+            >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="3" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+                    {#if !micOn}<path d="M3 3l18 18" />{/if}
+                </svg>
+                {micOn ? "Mute" : "Unmute"}
+            </button>
+        {/if}
+
+        <button class="control" class:on={camOn} onclick={() => camOn ? stopCamera() : startCamera()}
+            disabled={cameraBusy || ending || status === "connecting"} aria-pressed={camOn}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="6" width="14" height="12" rx="2" />
+                <path d="M16 10l6-3v10l-6-3" />
+                {#if !camOn}<path d="M3 3l18 18" />{/if}
+            </svg>
+            {cameraBusy ? "Starting…" : camOn ? "Stop video" : "Start video"}
         </button>
 
-        <button class="control" class:on={camOn} onclick={toggleCamera} aria-pressed={camOn}>
-            {camOn ? "📹" : "🚫"}
-            <span>{camOn ? "Stop video" : "Start video"}</span>
+        <button class="control" class:on={mirrored && camOn} onclick={() => (mirrored = !mirrored)}
+            disabled={!camOn} aria-pressed={mirrored} title="Flip your preview horizontally">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 5 2 19h6ZM16 5l6 14h-6ZM12 3v18" />
+            </svg>
+            Mirror video
         </button>
+
+        {#if cameraIds.length > 1}
+            <button class="control" onclick={switchCamera} disabled={!camOn}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 11a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 13a8 8 0 0 1-14 4l-2-2m0 5v-5h5" />
+                </svg>
+                Switch camera
+            </button>
+        {/if}
 
         <button class="control control--leave" onclick={completeSimulation} disabled={ending}>
-            🚪 <span>Leave call</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5" />
+            </svg>
+            Leave call
         </button>
     </div>
 
     {#if !micOn && status === "muted" && transcript.length === 0}
         <p class="hint" transition:fade>
-            You are muted. Press <strong>Unmute</strong> when you are ready to speak — pause for a
-            moment when you finish a thought and {data.lawmaker.name} will reply.
+            Select <strong>Unmute</strong> to introduce yourself. Pause briefly after speaking
+            to allow {data.lawmaker.name} to respond.
         </p>
     {/if}
 </div>
@@ -472,8 +588,8 @@
 
     .topic {
         margin: 0;
-        font-weight: 650;
-        font-size: 1.05rem;
+        font: 400 1.55rem/1.25 var(--ls-serif);
+        color: var(--ls-accent);
         max-width: 60ch;
     }
 
@@ -488,12 +604,12 @@
         align-items: center;
         gap: 0.5rem;
         padding: 0.4rem 0.85rem;
-        border-radius: 999px;
+        border-radius: var(--ls-radius);
         border: 1px solid var(--ls-border-strong);
         background: var(--ls-surface);
         font-size: 0.85rem;
         font-weight: 600;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
     }
 
     .status .dot {
@@ -527,15 +643,13 @@
     .status[data-status="error"] {
         color: var(--ls-danger);
         border-color: var(--ls-danger);
-        background: var(--ls-danger-soft);
+        background: var(--ls-surface);
     }
 
     @keyframes pulse {
         0%, 100% { opacity: 1; }
         50% { opacity: 0.25; }
     }
-
-    .call-banner { margin: 0; }
 
     /* ------------------------------------------------------------ the stage */
 
@@ -544,10 +658,6 @@
         grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
         gap: 1rem;
         align-items: stretch;
-    }
-
-    @media (max-width: 880px) {
-        .stage { grid-template-columns: 1fr; }
     }
 
     .tiles {
@@ -571,9 +681,10 @@
         aspect-ratio: 4 / 3;
     }
 
-    .tile.active { border-color: var(--ls-accent); }
+    .tile.active { border-color: var(--ls-seafoam); }
 
-    .tile img,
+    .tile video.mirrored { transform: scaleX(-1); }
+
     .tile video {
         width: 100%;
         height: 100%;
@@ -603,7 +714,7 @@
         flex-direction: column;
         gap: 0.1rem;
         padding: 1.75rem 0.75rem 0.6rem;
-        background: linear-gradient(to top, rgba(10, 7, 20, 0.88), transparent);
+        background: linear-gradient(to top, rgb(6 32 40 / 92%), transparent);
         color: var(--ls-stage-text);
     }
 
@@ -626,8 +737,26 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
         padding: 0.1rem 0.4rem;
-        border-radius: 999px;
+        border-radius: var(--ls-radius);
         background: rgba(255, 255, 255, 0.16);
+    }
+
+    @media (max-width: 880px) {
+        .stage { display: contents; }
+        .transcript-panel { order: 1; }
+    }
+
+    @media (max-width: 560px) {
+        .tiles {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.5rem;
+            padding: 0.5rem;
+        }
+
+        .tile { aspect-ratio: 3 / 4; }
+        .tile figcaption { padding: 2rem 0.4rem 0.4rem; }
+        .tile .name { flex-wrap: wrap; gap: 0.2rem; font-size: 0.82rem; }
+        .tile .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     }
 
     /* -------------------------------------------------------- transcript */
@@ -643,10 +772,7 @@
     }
 
     .transcript-panel h2 {
-        font-size: 0.75rem;
-        text-transform: uppercase;
-        letter-spacing: 0.09em;
-        color: var(--ls-text-faint);
+        font-size: 1.4rem;
         margin-bottom: 0.75rem;
     }
 
@@ -707,16 +833,38 @@
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
-        padding: 0.65rem 1.15rem;
+        justify-content: center;
+        padding: 0.65rem 1rem;
         font: inherit;
         font-weight: 600;
         font-size: 0.92rem;
-        border-radius: 999px;
+        border-radius: var(--ls-radius);
         border: 1px solid var(--ls-border-strong);
         background: var(--ls-surface);
         color: var(--ls-text);
         cursor: pointer;
         transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .control svg {
+        width: 1.2rem;
+        height: 1.2rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    @media (max-width: 780px) {
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.5rem;
+        }
+
+        .control { padding-inline: 0.3rem; }
+        .control--leave:nth-child(odd) { grid-column: 1 / -1; }
     }
 
     .control:hover:not(:disabled) { background: var(--ls-surface-sunken); }
@@ -733,12 +881,12 @@
     }
 
     .control--leave {
-        border-color: var(--ls-danger);
-        color: #fff;
-        background: var(--ls-danger);
+        border-color: var(--ls-accent);
+        color: var(--ls-on-accent);
+        background: var(--ls-accent);
     }
 
-    .control--leave:hover:not(:disabled) { filter: brightness(0.92); background: var(--ls-danger); }
+    .control--leave:hover:not(:disabled) { background: var(--ls-accent-hover); }
 
     .hint {
         text-align: center;

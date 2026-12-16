@@ -1,5 +1,6 @@
 import type { Actions, PageServerLoad } from "./$types";
 import { redirect, fail } from "@sveltejs/kit";
+import { saveAvatar } from "$lib/server/lawmaker-avatar";
 
 const SESSION_COOKIE = "session-id-delibs";
 
@@ -56,10 +57,6 @@ export const actions: Actions = {
             return fail(400, { is_missing, is_invalid, server_error: null });
         }
 
-        /* The avatar prompt needs the demographic fields, which the deliberation
-           record does not store, so the payload rides along to the preamble. */
-        const payloadStr = JSON.stringify(payload);
-
         const res = await event.fetch("/api/create-deliberation-instance", {
             method: "POST",
             headers: {
@@ -67,7 +64,7 @@ export const actions: Actions = {
                 "Content-Type": "application/json",
                 Cookie: `${SESSION_COOKIE}=${sessionId}`
             },
-            body: payloadStr,
+            body: JSON.stringify(payload),
             credentials: "include"
         });
 
@@ -82,6 +79,7 @@ export const actions: Actions = {
             });
         }
 
-        redirect(303, `/preamble/${sessionId}?data=${encodeURIComponent(payloadStr)}`);
+        saveAvatar(event.cookies, sessionId, payload);
+        redirect(303, `/preamble/${sessionId}`);
     }
 } satisfies Actions;

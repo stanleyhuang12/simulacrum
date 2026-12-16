@@ -16,6 +16,15 @@ npx sv create my-app
 
 ## Developing
 
+Run `npm run dev` with `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` unset or empty
+to use SQLite. The app creates `~/.simulacrum/sessions.sqlite` on first use.
+Sessions and conversation history persist across restarts and are shared by
+local copies of the app under the same user account.
+
+Set `OPENAI_API_KEY` in `app/.env` for the AI features. Restart Vite after editing
+the file. To use PostgreSQL, set all four database variables. Production builds
+use PostgreSQL. Switching databases does not transfer saved sessions.
+
 Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
 
 ```sh
@@ -24,6 +33,12 @@ npm run dev
 # or start the server and open the app in a new browser tab
 npm run dev -- --open
 ```
+
+## Lawmaker portraits
+
+Open `/form` to preview the 30 fictional lawmakers and their listening and speaking
+clips. The [library guide](docs/lawmaker-library-proposal.md) lists the profiles,
+matching rules, research-use limits and local rendering instructions.
 
 ## Building
 

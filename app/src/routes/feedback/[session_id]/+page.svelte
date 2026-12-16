@@ -4,6 +4,7 @@
       advocacy trainer's synthesis, shows both on screen, and offers the same
       material as a downloadable PDF report.
     */
+    import Notification from "$models/Notification.svelte";
     import { onMount } from "svelte";
     import { fade } from "svelte/transition";
     import { jsPDF } from "jspdf";
@@ -359,13 +360,7 @@
         </div>
     {:else if errorMessage}
         <div class="ls-card" transition:fade>
-            <div class="ls-banner ls-banner--error">
-                <span aria-hidden="true">⚠</span>
-                <div>
-                    <strong>We could not generate your feedback.</strong>
-                    <p style="margin:0.25rem 0 0">{errorMessage}</p>
-                </div>
-            </div>
+            <Notification error title="Feedback unavailable" message={errorMessage} />
             <div class="actions">
                 <button class="ls-btn" onclick={loadFeedback}>Try again</button>
                 <a class="ls-btn ls-btn--secondary" href="/form">Start a new session</a>

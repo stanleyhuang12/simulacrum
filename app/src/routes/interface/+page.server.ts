@@ -1,3 +1,4 @@
+import { sessionAvatar } from '$lib/server/lawmaker-avatar';
 import { redirect } from '@sveltejs/kit';
 import { validateAndRetrieveDeliberation } from '$db/+server';
 import type { PageServerLoad } from "./$types";
@@ -11,15 +12,9 @@ export const load: PageServerLoad = async (event) => {
 
     if (record.getDataValue('guardrail_tripwire')) redirect(303, '/forbidden');
 
-    const cached = event.cookies.get('persistent-avatar-cache') ?? '';
-    const [cachedSession, ...urlParts] = cached.split('|');
-    const cachedUrl = urlParts.join('|');
-    const lawmakerAvatarURL =
-        cachedSession === sessionId && cachedUrl && cachedUrl !== 'failed' ? cachedUrl : null;
-
     return {
         sessionId,
-        lawmakerAvatarURL,
+        avatar: sessionAvatar(event.cookies, sessionId),
         advocate: {
             username: record.getDataValue('username'),
             organization: record.getDataValue('organization')
