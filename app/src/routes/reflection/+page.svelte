@@ -172,28 +172,36 @@
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
         ctx.strokeStyle = getComputedStyle(canvasEl).getPropertyValue("--ls-seafoam");
-        ctx.lineWidth = 2;
-        const bufferLength = audioAnalyser.fftSize;
-        const dataArray = new Uint8Array(bufferLength);
+        ctx.lineWidth = 1.5;
+        const samples = new Float32Array(audioAnalyser.fftSize);
+        const center = cssHeight / 2;
+        const maxHeight = cssHeight / 8;
+        let amplitude = 0;
+        let lastTime = performance.now();
 
         function render() {
             if (!audioAnalyser) return;
             drawId = requestAnimationFrame(render);
-            audioAnalyser.getByteTimeDomainData(dataArray);
+            audioAnalyser.getFloatTimeDomainData(samples);
+
+            // Follow average loudness so room noise and brief peaks barely move the line.
+            let sumSquares = 0;
+            for (const sample of samples) sumSquares += sample * sample;
+            const rms = Math.sqrt(sumSquares / samples.length);
+            const target = maxHeight * Math.min(1, Math.max(0, rms - 0.01) * 5);
+            const smoothingMs = target > amplitude ? 150 : 300;
+            const now = performance.now();
+            amplitude += (target - amplitude) * (1 - Math.exp(-(now - lastTime) / smoothingMs));
+            lastTime = now;
 
             ctx!.clearRect(0, 0, cssWidth, cssHeight);
             ctx!.beginPath();
-
-            const sliceWidth = cssWidth / bufferLength;
-            let x = 0;
-            for (let i = 0; i < bufferLength; i++) {
-                const v = dataArray[i] / 128;
-                const y = (v * cssHeight) / 2;
-                if (i === 0) ctx!.moveTo(x, y);
-                else ctx!.lineTo(x, y);
-                x += sliceWidth;
+            ctx!.moveTo(0, center);
+            for (let x = 1; x <= cssWidth; x++) {
+                const phase = Math.PI * x / cssWidth;
+                const wave = Math.sin(phase * 8) * Math.sin(phase);
+                ctx!.lineTo(x, center + amplitude * wave);
             }
-            ctx!.lineTo(cssWidth, cssHeight / 2);
             ctx!.stroke();
         }
 
@@ -281,7 +289,7 @@
 
 <div class="ls-page ls-page--narrow">
     <header class="intro">
-        <p class="ls-eyebrow">Step 2 of 3 · Debrief</p>
+        <p class="ls-eyebrow">Debrief</p>
         <h1>How did that go?</h1>
         <p class="ls-lede">
             Before you see your feedback, talk through the meeting out loud. Thinking aloud is
