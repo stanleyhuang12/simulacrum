@@ -1,7 +1,7 @@
 <script lang="ts">
     import LawmakerAvatar from "$lib/LawmakerAvatar.svelte";
     import { playSpeech } from "$lib/speech";
-    import { TranscriptionTurn } from "$lib/transcription";
+    import { connectTranscription, TranscriptionError, TranscriptionTurn } from "$lib/transcription";
     import Notification from "$models/Notification.svelte";
     import { onMount, onDestroy, tick } from "svelte";
     import { goto } from "$app/navigation";
@@ -62,79 +62,27 @@
     const call = new AbortController();
     const turn = new TranscriptionTurn();
 
-    let peerConnection: RTCPeerConnection | null = null;
-    let dc: RTCDataChannel | null = null;
-
     let awaitTime = new Date();
 
     onMount(async () => {
         navigator.mediaDevices?.addEventListener("devicechange", refreshCameras);
         try {
-            const res = await fetch("/api/ephemeral-key-for-transcription", { method: "POST", signal: call.signal });
-            const session = await res.json();
-            if (!res.ok || !session?.ephemeralKey) {
-                status = "error";
-                errorMessage = session?.message || "Could not start OpenAI Realtime transcription. Please reload the page.";
-                return;
-            }
+            audioStream = await connectTranscription(call.signal, receiveEmittedEvents);
             if (ending) return;
-            await establishOAIConnection(session.ephemeralKey);
-            if (ending) return;
+            awaitTime = new Date();
             status = "muted";
         } catch (err) {
-            closeAudioConnection();
             if (ending) return;
             status = "error";
-            errorMessage = err instanceof DOMException && ["NotAllowedError", "NotFoundError", "NotReadableError"].includes(err.name)
+            errorMessage = err instanceof TranscriptionError ? err.message
+                : err instanceof DOMException && ["NotAllowedError", "NotFoundError", "NotReadableError"].includes(err.name)
                 ? "Check your microphone connection and browser permissions, then reload the page."
                 : "The browser could not connect to OpenAI Realtime. Check your network and reload the page.";
             return;
         }
-        if (!ending && !camOn) startCamera();
     });
 
     onDestroy(() => teardown());
-
-    async function establishOAIConnection(ephemeralKey: string) {
-        /* Start muted — the advocate opts in before anything is transcribed. */
-        audioStream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        });
-        if (ending) {
-            closeAudioConnection();
-            return;
-        }
-        audioStream.getAudioTracks().forEach((t) => (t.enabled = false));
-        micOn = false;
-
-        const pc = new RTCPeerConnection();
-        peerConnection = pc;
-        dc = pc.createDataChannel("oai-events");
-        dc.addEventListener("message", receiveEmittedEvents);
-
-        pc.addTrack(audioStream.getTracks()[0]);
-
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-
-        const sdpResponse = await fetch("https://api.openai.com/v1/realtime/calls", {
-            method: "POST",
-            signal: call.signal,
-            body: offer.sdp,
-            headers: {
-                Authorization: `Bearer ${ephemeralKey}`,
-                "Content-Type": "application/sdp"
-            }
-        });
-
-        if (!sdpResponse.ok) {
-            throw new Error(`SDP negotiation failed: ${sdpResponse.status}`);
-        }
-
-        await pc.setRemoteDescription({ type: "answer", sdp: await sdpResponse.text() });
-
-        awaitTime = new Date();
-    }
 
     /* --------------------------------------------------------------- controls */
 
@@ -294,7 +242,7 @@
             const res = await fetch("/api/manage-deliberation-instance", {
                 signal: call.signal,
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", "X-Session-Id": data.sessionId },
                 credentials: "include",
                 body: JSON.stringify({
                     text,
@@ -305,6 +253,11 @@
             });
 
             if (ending) return;
+            if (res.status === 401 || res.status === 409) {
+                teardown();
+                goto("/");
+                return;
+            }
             if (res.status === 403) {
                 teardown();
                 goto("/forbidden");
@@ -375,21 +328,6 @@
 
     /* ----------------------------------------------------------------- teardown */
 
-    function closeAudioConnection() {
-        dc?.close();
-        dc = null;
-
-        if (peerConnection) {
-            peerConnection.getSenders().forEach((s) => s.track?.stop());
-            peerConnection.close();
-            peerConnection = null;
-        }
-
-        audioStream?.getTracks().forEach((t) => t.stop());
-        audioStream = undefined;
-        micOn = false;
-    }
-
     function teardown() {
         ending = true;
         if (typeof navigator !== "undefined") {
@@ -399,7 +337,8 @@
         replyAudio?.abort();
         void playback?.close();
         playback = undefined;
-        closeAudioConnection();
+        audioStream = undefined;
+        micOn = false;
         stopCamera();
     }
 
@@ -452,7 +391,7 @@
                 {/if}
                 <figcaption>
                     <span class="name">{data.lawmaker.name}</span>
-                    <span class="meta">{data.lawmaker.state}</span>
+                    <span class="meta">{data.lawmaker.state}{data.avatar ? "" : " · Audio only"}</span>
                 </figcaption>
             </figure>
 

@@ -3,6 +3,7 @@
       The session report includes the conversation, the participant's reflection
       and the coach's feedback on screen and in the downloadable PDF.
     */
+    import TranscriptReview from "$lib/TranscriptReview.svelte";
     import Notification from "$models/Notification.svelte";
     import { onMount } from "svelte";
     import { fade } from "svelte/transition";
@@ -53,6 +54,7 @@
         try {
             const response = await fetch("/api/end-of-call-feedback", {
                 method: "GET",
+                headers: { "X-Session-Id": data.sessionId },
                 credentials: "include"
             });
 
@@ -338,8 +340,6 @@
         const timestamp = new Date().toISOString().slice(0, 10);
         const filename = `deliberation-feedback-${data.username.replace(/\s+/g, '-')}-${timestamp}.pdf`;
         pdf.save(filename);
-        
-        console.log("Comprehensive PDF generated successfully:", filename);
     }
 </script>
 
@@ -349,9 +349,13 @@
         <h1>Your session report</h1>
         <p class="ls-lede">
             Here is what happened in your meeting, and what an advocacy coach makes of it. You can
-            download the whole thing as a PDF to share with your team.
+            download a private PDF that includes your display name and full transcript.
         </p>
     </header>
+
+    {#if data.review}
+        <TranscriptReview sessionId={data.sessionId} shared={data.shared} />
+    {/if}
 
     {#if isLoading}
         <div class="ls-card loading" transition:fade>
@@ -368,7 +372,7 @@
             <Notification error title="Feedback unavailable" message={errorMessage} />
             <div class="actions">
                 <button class="ls-btn" onclick={loadFeedback}>Try again</button>
-                <a class="ls-btn ls-btn--secondary" href="/form">Start a new session</a>
+                <form method="POST" action="/?/end"><button class="ls-btn ls-btn--secondary">End session and exit</button></form>
             </div>
         </div>
     {:else if feedbackData}
@@ -390,7 +394,7 @@
                 {/if}
                 <div class="actions">
                     <button class="ls-btn" onclick={downloadPDF}>Download the full report (PDF)</button>
-                    <a class="ls-btn ls-btn--secondary" href="/form">Run another session</a>
+                    <form method="POST" action="/?/end"><button class="ls-btn ls-btn--secondary">End session and exit</button></form>
                 </div>
             </section>
 
@@ -485,8 +489,6 @@
         gap: 0.75rem;
         margin-top: 1.25rem;
     }
-
-    .actions a { text-decoration: none; }
 
     .reflection {
         white-space: pre-wrap;

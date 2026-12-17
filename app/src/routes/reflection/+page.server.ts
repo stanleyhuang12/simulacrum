@@ -1,16 +1,8 @@
-import type { PageServerLoad } from "./$types";
-import { redirect } from "@sveltejs/kit";
-import { validateAndRetrieveDeliberation } from "$db/+server";
+import type { PageServerLoad } from './$types';
+import { redirect } from '@sveltejs/kit';
 
-export const load: PageServerLoad = async (event) => {
-    const sessionId = event.cookies.get("session-id-delibs");
-    if (!sessionId) redirect(303, "/form");
-
-    const record = await validateAndRetrieveDeliberation(sessionId);
-    if (record == null) redirect(303, "/form");
-
-    return {
-        sessionId,
-        lawmakerName: record.getDataValue("lawmaker_name") as string
-    };
+export const load: PageServerLoad = ({ locals }) => {
+    const { id, meeting } = locals.session!;
+    if (!meeting) redirect(303, '/form');
+    return { sessionId: id, lawmakerName: meeting.lawmaker_name };
 };

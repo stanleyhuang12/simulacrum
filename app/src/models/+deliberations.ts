@@ -391,7 +391,7 @@ export class Deliberation extends Simulacrum {
             const res = await agentResponse.json();
             
             if (res.error) {
-                console.error("Guardrail API error:", res.error);
+                console.error("Guardrail API error");
                 return { triggered: false };  // Fail open
             }
 
@@ -409,7 +409,7 @@ export class Deliberation extends Simulacrum {
             
             return { triggered: false }
         } catch (err) {
-            console.error("Guardrail check failed:", err);
+            console.error("Guardrail check failed");
             return { triggered: false };  // Fail open on errors
         }
     };  

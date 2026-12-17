@@ -8,15 +8,14 @@
     <h1>This session was stopped by our safety guardrails</h1>
     <p class="ls-lede">
       Our moderation layer flagged something in the conversation and ended the meeting. This can
-      happen by mistake — if you believe it did, the STRIPED team can review it and reopen your
-      session.
+      happen by mistake — if you believe it did, please contact the STRIPED team.
     </p>
 
     <div class="actions">
       <a class="ls-btn" href={`mailto:${contactEmail}?subject=Legislative%20Simulacrum%20session%20blocked`}>
         Contact the STRIPED team
       </a>
-      <a class="ls-btn ls-btn--secondary" href="/form">Start a new session</a>
+      <form method="POST" action="/?/end"><button class="ls-btn ls-btn--secondary">End session and exit</button></form>
     </div>
   </div>
 </div>

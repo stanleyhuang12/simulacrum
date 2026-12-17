@@ -17,15 +17,14 @@ export const POST: RequestHandler = async ( event ) => {
         "Content-Type": "application/json",
         "Authorization": `Bearer ${env.OPENAI_API_KEY}`
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify({ ...body, store: false })
     });
 
     const res = await agentResponse.json();
 
     return json(res);
 
-  } catch (err) {
-    console.error("Error calling OpenAI API:", err);
+  } catch {
     return error(500, "Failed to call OpenAI API"); 
   }
 };

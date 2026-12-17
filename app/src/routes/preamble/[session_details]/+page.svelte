@@ -63,9 +63,10 @@
                 <li>Reflect on the conversation and get written feedback</li>
             </ul>
 
-            {#if !data.avatarUrl || imageFailed}
-                <p class="ls-hint">Your meeting will use audio and an initial in place of a portrait.</p>
-            {/if}
+            <p class="ls-hint">
+                {#if !data.avatarUrl}The lawmaker will join by audio only.{/if}
+                Your camera starts off. Select <strong>Start video</strong> during the meeting to see yourself.
+            </p>
 
             {#if showNotification}
                 <Notification

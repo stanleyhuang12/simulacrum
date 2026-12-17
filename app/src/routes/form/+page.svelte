@@ -11,9 +11,9 @@
     usStates
   } from "$models/+utils";
   import { lawmakers, matchLawmaker, avatarAssets, type Lawmaker } from "$lib/lawmakers";
-  import type { ActionData } from "./$types";
+  import type { PageProps } from "./$types";
 
-  let { form }: { form: ActionData } = $props();
+  let { data, form }: PageProps = $props();
 
   const genderLabels: Record<string, string> = {
     female: "Female",
@@ -35,6 +35,7 @@
   type LawmakerMode = "none" | "random" | "specify";
 
   let mode = $state<LawmakerMode>("none");
+  let lawmakerMedia = $state<"video" | "audio">("video");
   let isSubmitting = $state(false);
   let ideologyIndex = $state(2);
 
@@ -53,7 +54,6 @@
   });
 
   const missing = $derived(form?.is_missing ?? []);
-  const invalid = $derived(form?.is_invalid ?? []);
   const lawmakerIncomplete = $derived(
     ["lawmaker_name", "ideology", "state", "ethnicity", "gender", "age"].some((f) =>
       missing.includes(f)
@@ -61,7 +61,7 @@
   );
 
   const matched = $derived(matchLawmaker(lawmaker));
-  const assets = $derived(avatarAssets(matched?.id));
+  const assets = $derived(lawmakerMedia === "video" ? avatarAssets(matched?.id) : null);
   let preview = $state<"listening" | "speaking" | null>(null);
   let previewFailed = $state(false);
 
@@ -102,6 +102,10 @@
       Tell us about yourself and the policy you are advocating for, then choose who you would
       like to meet. The whole session takes about 20 minutes.
     </p>
+    <form method="POST" action="/?/end" class="privacy">
+      {data.shareTranscript ? "You can review a de-identified transcript before sharing." : "Transcript sharing is off."}
+      <button type="submit">Change privacy settings</button>
+    </form>
   </header>
 
   {#if form?.server_error}
@@ -112,6 +116,7 @@
 
   <form
     id="begin-delibs-survey-form"
+    autocomplete="off"
     method="POST"
     action="?/submit"
     data-sveltekit-keepfocus
@@ -130,7 +135,7 @@
 
         <div class="fields">
           <label class="ls-field">
-            <span>Your name</span>
+            <span>Display name</span>
             <input
               class="ls-input"
               type="text"
@@ -138,24 +143,9 @@
               placeholder="Jordan Rivera"
               aria-invalid={missing.includes("username")}
             />
+            <span class="ls-hint">You can use a nickname.</span>
             {#if missing.includes("username")}
               <span class="ls-error" transition:fade>Please enter your name.</span>
-            {/if}
-          </label>
-
-          <label class="ls-field">
-            <span>Email</span>
-            <input
-              class="ls-input"
-              type="email"
-              name="email"
-              placeholder="jordan@example.org"
-              aria-invalid={missing.includes("email") || invalid.includes("email")}
-            />
-            {#if missing.includes("email")}
-              <span class="ls-error" transition:fade>Please enter an email address.</span>
-            {:else if invalid.includes("email")}
-              <span class="ls-error" transition:fade>That does not look like a valid email address.</span>
             {/if}
           </label>
 
@@ -195,6 +185,22 @@
       <!-- ------------------------------------------------------ lawmaker -->
       <section class="ls-card">
         <h2>Who you will meet</h2>
+
+        <fieldset class="media-choice">
+          <legend>How should the lawmaker join?</legend>
+          <div class="row">
+            <label>
+              <input type="radio" name="lawmaker_media" value="video" bind:group={lawmakerMedia} />
+              With video
+            </label>
+            <label>
+              <input type="radio" name="lawmaker_media" value="audio" bind:group={lawmakerMedia}
+                onchange={() => preview = null} />
+              Audio only
+            </label>
+          </div>
+          <p class="ls-hint">Your camera starts off either way. Select <strong>Start video</strong> during the call to see your own private preview.</p>
+        </fieldset>
 
         <label class="ls-field library">
           <span>Lawmaker library</span>
@@ -294,7 +300,7 @@
         {#if mode === "specify"}
           <div class="fields">
             <label class="ls-field">
-              <span>Name</span>
+              <span>Fictional name</span>
               <input
                 class="ls-input"
                 type="text"
@@ -382,7 +388,7 @@
               <span class="ls-hint">Selected: <strong>{lawmaker.ideology}</strong></span>
             </div>
 
-            {#if lawmaker.age && lawmaker.gender && lawmaker.ethnicity && !matched}
+            {#if lawmakerMedia === "video" && lawmaker.age && lawmaker.gender && lawmaker.ethnicity && !matched}
               <p class="ls-hint">This combination has no matching portrait. You can continue with audio and initials, or choose a library profile above.</p>
             {/if}
             <button class="ls-btn ls-btn--secondary" type="button" onclick={generateRandom}>
@@ -424,6 +430,30 @@
     margin-bottom: 1.75rem;
   }
 
+  .privacy { color: var(--ls-text-muted); font-size: 0.9rem; }
+  .privacy button { background: none; border: 0; color: var(--ls-accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+  .media-choice { min-width: 0; padding: 0; border: 0; margin: 1rem 0 0; }
+  .media-choice legend { padding: 0; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; }
+  .media-choice label {
+    flex: 1 1 8rem;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.65rem 0.8rem;
+    cursor: pointer;
+    border: 1px solid var(--ls-border-strong);
+    border-radius: var(--ls-radius);
+    font-size: 0.95rem;
+  }
+  .media-choice input { margin: 0; accent-color: var(--ls-accent); }
+  .media-choice label:has(:checked) {
+    color: var(--ls-accent);
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    font-weight: 600;
+  }
+  .media-choice p { margin: 0.45rem 0 0; }
   .library { margin-top: 1rem; }
   .library select { min-width: 0; text-overflow: ellipsis; }
   .profile {

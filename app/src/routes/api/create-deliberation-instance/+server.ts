@@ -1,51 +1,17 @@
 import type { RequestHandler } from './$types';
 import { json, error } from '@sveltejs/kit';
-import { DeliberationORM } from "$db/+server";
-import { Deliberation } from "$models/+deliberations";
+import { Deliberation } from '$models/+deliberations';
+import { avatarAssets, matchLawmaker } from '$lib/lawmakers';
 
-export const POST: RequestHandler = async ({ cookies, request }) => {
-    const userID = cookies.get('session-id-delibs');
-    if (!userID) return error(401, "Missing session-id-delibs cookie.");
+export const POST: RequestHandler = async ({ locals, request }) => {
+    const session = locals.session!;
+    const fields = await request.json();
+    if (session.meeting) error(409, 'Start a new session to set up another meeting.');
 
-    const res = await request.json();
-
-    const d = new Deliberation(
-        res.username,
-        res.organization,
-        "deliberations",
-        res.policy_topic,
-        res.state,
-        1,
-        res.ideology,
-        res.lawmaker_name,
-        new Date(),
-        new Date(),
+    session.meeting = new Deliberation(
+        fields.username, fields.organization, 'deliberations', fields.policy_topic,
+        fields.state, 1, fields.ideology, fields.lawmaker_name, new Date(), new Date()
     );
-
-    try {
-        /* Upsert rather than create: the session id is reused across form
-           re-submissions, so a plain insert would hit the primary key. */
-        await DeliberationORM.upsert({
-            username: d._username,
-            unique_id: userID,
-            organization: d._group,
-            state: d.state,
-            policy_topic: d.policy_topic,
-            ideology: d.ideology,
-            lawmaker_name: d.lawmaker_name,
-            degree_of_support: d.lawmaker.degree_of_support,
-            persona: d.lawmaker.persona,
-            memory: [],
-            sensemaking: {},
-            conversation_turn: 0,
-            guardrail_tripwire: false,
-            guardrail_reason: null,
-            guardrail_timestamp: null,
-        });
-    } catch (err) {
-        console.error("Failed to save deliberation:", err);
-        return error(500, "Could not save the meeting session.");
-    }
-
-    return json({ userID }, { status: 201 });
+    session.avatar = fields.lawmaker_media === 'audio' ? null : avatarAssets(matchLawmaker(fields)?.id);
+    return json({ userID: session.id }, { status: 201 });
 };

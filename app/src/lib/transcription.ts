@@ -38,3 +38,52 @@ export class TranscriptionTurn {
         };
     }
 }
+
+// Both the meeting and reflection use a live, initially muted audio track.
+// Aborting also releases the microphone if permission arrives after navigation.
+export async function connectTranscription(signal: AbortSignal, receive: (event: MessageEvent) => void) {
+    const res = await fetch('/api/ephemeral-key-for-transcription', { method: 'POST', signal });
+    const session = await res.json();
+    if (!res.ok || !session?.ephemeralKey) {
+        throw new TranscriptionError(session?.message || 'Could not start live transcription.');
+    }
+
+    signal.throwIfAborted();
+    const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    const track = stream.getAudioTracks()[0];
+    track.enabled = false;
+    let peer: RTCPeerConnection | undefined;
+    function close() {
+        track.stop();
+        peer?.close();
+    }
+    try {
+        signal.throwIfAborted();
+        signal.addEventListener('abort', close, { once: true });
+        peer = new RTCPeerConnection();
+        const channel = peer.createDataChannel('oai-events');
+        channel.addEventListener('message', receive);
+        peer.addTrack(track);
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        const answer = await fetch('https://api.openai.com/v1/realtime/calls', {
+            method: 'POST',
+            signal,
+            body: offer.sdp,
+            headers: {
+                Authorization: `Bearer ${session.ephemeralKey}`,
+                'Content-Type': 'application/sdp'
+            }
+        });
+        if (!answer.ok) throw new Error('Transcription connection failed.');
+        await peer.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
+        return stream;
+    } catch (error) {
+        close();
+        throw error;
+    }
+}
+
+export class TranscriptionError extends Error {}

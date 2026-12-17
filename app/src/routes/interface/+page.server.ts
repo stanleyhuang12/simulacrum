@@ -1,30 +1,17 @@
-import { sessionAvatar } from '$lib/server/lawmaker-avatar';
 import { redirect } from '@sveltejs/kit';
-import { validateAndRetrieveDeliberation } from '$db/+server';
-import type { PageServerLoad } from "./$types";
+import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async (event) => {
-    const sessionId = event.cookies.get('session-id-delibs');
-    if (!sessionId) redirect(303, '/form');
-
-    const record = await validateAndRetrieveDeliberation(sessionId);
-    if (record == null) redirect(303, '/form');
-
-    if (record.getDataValue('guardrail_tripwire')) redirect(303, '/forbidden');
+export const load: PageServerLoad = ({ locals }) => {
+    const { meeting, id, avatar } = locals.session!;
+    if (!meeting) redirect(303, '/form');
+    if (meeting.guardrail_triggered) redirect(303, '/forbidden');
 
     return {
-        sessionId,
-        avatar: sessionAvatar(event.cookies, sessionId),
-        advocate: {
-            username: record.getDataValue('username'),
-            organization: record.getDataValue('organization')
-        },
-        lawmaker: {
-            name: record.getDataValue('lawmaker_name'),
-            state: record.getDataValue('state'),
-            ideology: record.getDataValue('ideology')
-        },
-        policyTopic: record.getDataValue('policy_topic'),
-        conversationTurn: record.getDataValue('conversation_turn') ?? 0
+        sessionId: id,
+        avatar,
+        advocate: { username: meeting._username, organization: meeting._group },
+        lawmaker: { name: meeting.lawmaker_name, state: meeting.state, ideology: meeting.ideology },
+        policyTopic: meeting.policy_topic,
+        conversationTurn: meeting.conversation_turn
     };
 };
